@@ -333,12 +333,42 @@ def elabora_modelpoint(path, info_tariff):
     }
     if mp.errori:
         return r
-    if mp.marcatore not in ("!",) or mp.righe_esclamativo:
-        altre = ["riga %d: %s" % (i + 1, mp.righe[i][0][:20]) for i in mp.righe_esclamativo]
-        r["errori"].append(
-            "Intestazione con marcatore '%s'%s: questi numeri possono dipendere dal numero di "
-            "colonne e aggiungendo DISTR_CHAN potrebbero non essere più validi. File non scritto."
-            % (mp.marcatore, (" e altre righe '!' (" + "; ".join(altre) + ")") if altre else ""))
+    # --- Righe "!" numeriche (formato Prophet):  1a riga "!N" = n. colonne NON chiave,
+    #     intestazione "!K,..." = n. colonne chiave.  Deve valere K + N = n. colonne.
+    r["conteggio"] = None
+    m_k = re.fullmatch(r"!\s*(\d*)", mp.marcatore)
+    k_txt = m_k.group(1) if m_k else ""
+    righe_n = [i for i in mp.righe_esclamativo if i < mp.idx_header]
+    dopo = [i for i in mp.righe_esclamativo if i > mp.idx_header]
+    if dopo:
+        r["errori"].append("Righe che iniziano con '!' dopo l'intestazione: %s"
+                           % [i + 1 for i in dopo[:10]])
+        return r
+    if righe_n:
+        if len(righe_n) != 1 or not k_txt:
+            r["errori"].append("Righe '!' prima dell'intestazione non riconosciute: %s"
+                               % [mp.righe[i][0][:20] for i in righe_n])
+            return r
+        i_n = righe_n[0]
+        m_n = re.fullmatch(r"(\s*!\s*)(\d+)(\s*)", mp.righe[i_n][0])
+        if not m_n:
+            r["errori"].append("Riga %d '%s': attesa nella forma '!numero'"
+                               % (i_n + 1, mp.righe[i_n][0][:20]))
+            return r
+        k, n = int(k_txt), int(m_n.group(2))
+        if k + n != len(mp.nomi):
+            r["errori"].append("Conteggi non coerenti: chiave '!%d' + riga %d '!%d' = %d, ma le "
+                               "colonne sono %d" % (k, i_n + 1, n, k + n, len(mp.nomi)))
+            return r
+        r["conteggio"] = {"idx": i_n, "k": k, "n_in": n, "n_out": n + 1,
+                          "riga_out": m_n.group(1) + str(n + 1) + m_n.group(3)}
+    if k_txt and not righe_n:
+        r["errori"].append("Intestazione '%s' ma nessuna riga '!numero' prima: conteggio colonne "
+                           "non verificabile" % mp.marcatore)
+        return r
+    if k_txt and mp.nomi.index(COL_PRODOTTO) < int(k_txt):
+        r["errori"].append("PRODOTTO è tra le %s colonne chiave: inserire DISTR_CHAN accanto "
+                           "cambierebbe le chiavi" % k_txt)
         return r
     if COL_DISTR in mp.nomi:
         r["errori"].append("Il model point contiene già la colonna %s" % COL_DISTR)
@@ -362,6 +392,9 @@ def elabora_modelpoint(path, info_tariff):
                            "nell'originale, non modificato)" % (mp.numlines_dich, len(mp.idx_dati)))
 
     nuove = list(mp.righe)
+    if r["conteggio"]:
+        c = r["conteggio"]
+        nuove[c["idx"]] = (c["riga_out"], mp.righe[c["idx"]][1])
     # intestazione
     toks = mp.campi(mp.idx_header)
     pos_h = mp.tok_header(n_prod) + 1
@@ -470,6 +503,8 @@ def verifica_output(r, path_out, info_tariff):
             del t[r["inserimenti"][i]]
             if mp.sep.join(t) != c_in:
                 diff_mod.append(i + 1)
+        elif r.get("conteggio") and i == r["conteggio"]["idx"]:
+            continue
         elif c_in != c_out:
             diff_nonmod.append(i + 1)
     add("V05", "Righe non modificate identiche all'originale (intestazioni, NUMLINES, ecc.)",
@@ -544,7 +579,16 @@ def verifica_output(r, path_out, info_tariff):
     if mp.idx_numlines is not None:
         add("V17", "NUMLINES invariato", mp.righe[mp.idx_numlines] == righe_out[mp.idx_numlines])
 
-    atteso_bytes = r["bytes_in"] + sum(
+    if r.get("conteggio"):
+        c = r["conteggio"]
+        riga = righe_out[c["idx"]][0]
+        m = re.fullmatch(r"\s*!\s*(\d+)\s*", riga)
+        ok_c = bool(m) and int(m.group(1)) == c["n_in"] + 1 and c["k"] + int(m.group(1)) == len(nomi_out)
+        add("V19", "Riga conteggio colonne aggiornata: chiave + non chiave = colonne output", ok_c,
+            "!%d -> %s  (chiave %d + %s = %d colonne)" % (c["n_in"], riga.strip(), c["k"],
+                                                         m.group(1) if m else "?", len(nomi_out)))
+    atteso_bytes = r["bytes_in"] + (len(r["conteggio"]["riga_out"]) - len(mp.righe[r["conteggio"]["idx"]][0])
+                                     if r.get("conteggio") else 0) + sum(
         len(dividi_campi(righe_out[i][0], mp.sep)[0][pos]) + len(mp.sep)
         for i, pos in r["inserimenti"].items())
     add("V18", "Dimensione file = originale + soli byte inseriti", atteso_bytes == len(raw_out),
