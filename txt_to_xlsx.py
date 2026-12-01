@@ -4,14 +4,14 @@ integra_distr_chan.py
 =====================
 
 Aggiunge la colonna DISTR_CHAN (presa da Tariff/TARIFF.fac) a tutti i model point
-Prophet (.fac) presenti nella cartella Modelpoint, inserendola SUBITO A DESTRA
+Prophet (.rpt) presenti nella cartella Modelpoint, inserendola SUBITO A DESTRA
 della colonna PRODOTTO.
 
 Struttura attesa (accanto a questo script):
 
     <cartella>/
         integra_distr_chan.py
-        Modelpoint/   -> tutti i model point .fac
+        Modelpoint/   -> tutti i model point .rpt
         Tariff/       -> TARIFF.fac
         Risultati/    -> creata in automatico (model point nuovi + Excel di controllo)
 
@@ -55,12 +55,12 @@ CARTELLA_MODELPOINT = "Modelpoint"
 CARTELLA_TARIFF = "Tariff"
 CARTELLA_RISULTATI = "Risultati"
 NOME_FILE_TARIFF = "TARIFF.fac"
-ESTENSIONI_MODELPOINT = (".fac",)
+ESTENSIONI_MODELPOINT = (".rpt",)
 
 COL_PRODOTTO = "PRODOTTO"
 COL_DISTR = "DISTR_CHAN"
 
-# True -> se Risultati esiste già, i vecchi .fac e il report vengono cancellati prima
+# True -> se Risultati esiste già, i vecchi .rpt e il report vengono cancellati prima
 # di scrivere (evita che restino file vecchi di run precedenti).
 PULISCI_RISULTATI = True
 
@@ -152,7 +152,7 @@ def md5(b):
 
 
 class FileProphet:
-    """Struttura di un file .fac Prophet (model point o tabella)."""
+    """Struttura di un file Prophet (.rpt o .fac) (model point o tabella)."""
 
     def __init__(self, path, colonne_richieste):
         self.path = Path(path)
