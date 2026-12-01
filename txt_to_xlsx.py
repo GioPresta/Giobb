@@ -338,7 +338,14 @@ def elabora_modelpoint(path, info_tariff):
     r["conteggio"] = None
     m_k = re.fullmatch(r"!\s*(\d*)", mp.marcatore)
     k_txt = m_k.group(1) if m_k else ""
-    righe_n = [i for i in mp.righe_esclamativo if i < mp.idx_header]
+    # riga di conteggio: un numero da solo prima dell'intestazione ("57" oppure "!57")
+    righe_n = [i for i in range(mp.idx_header)
+               if re.fullmatch(r"\s*!?\s*\d+\s*", mp.righe[i][0])]
+    altre_esc = [i for i in mp.righe_esclamativo if i < mp.idx_header and i not in righe_n]
+    if altre_esc:
+        r["errori"].append("Righe '!' prima dell'intestazione non riconosciute: %s"
+                           % [mp.righe[i][0][:20] for i in altre_esc])
+        return r
     dopo = [i for i in mp.righe_esclamativo if i > mp.idx_header]
     if dopo:
         r["errori"].append("Righe che iniziano con '!' dopo l'intestazione: %s"
@@ -346,24 +353,24 @@ def elabora_modelpoint(path, info_tariff):
         return r
     if righe_n:
         if len(righe_n) != 1 or not k_txt:
-            r["errori"].append("Righe '!' prima dell'intestazione non riconosciute: %s"
+            r["errori"].append("Righe con un numero prima dell'intestazione non riconosciute: %s"
                                % [mp.righe[i][0][:20] for i in righe_n])
             return r
         i_n = righe_n[0]
-        m_n = re.fullmatch(r"(\s*!\s*)(\d+)(\s*)", mp.righe[i_n][0])
+        m_n = re.fullmatch(r"(\s*!?\s*)(\d+)(\s*)", mp.righe[i_n][0])
         if not m_n:
             r["errori"].append("Riga %d '%s': attesa nella forma '!numero'"
                                % (i_n + 1, mp.righe[i_n][0][:20]))
             return r
         k, n = int(k_txt), int(m_n.group(2))
         if k + n != len(mp.nomi):
-            r["errori"].append("Conteggi non coerenti: chiave '!%d' + riga %d '!%d' = %d, ma le "
+            r["errori"].append("Conteggi non coerenti: chiave '!%d' + riga %d '%d' = %d, ma le "
                                "colonne sono %d" % (k, i_n + 1, n, k + n, len(mp.nomi)))
             return r
         r["conteggio"] = {"idx": i_n, "k": k, "n_in": n, "n_out": n + 1,
                           "riga_out": m_n.group(1) + str(n + 1) + m_n.group(3)}
     if k_txt and not righe_n:
-        r["errori"].append("Intestazione '%s' ma nessuna riga '!numero' prima: conteggio colonne "
+        r["errori"].append("Intestazione '%s' ma nessuna riga con il numero di colonne prima: conteggio colonne "
                            "non verificabile" % mp.marcatore)
         return r
     if k_txt and mp.nomi.index(COL_PRODOTTO) < int(k_txt):
@@ -582,10 +589,10 @@ def verifica_output(r, path_out, info_tariff):
     if r.get("conteggio"):
         c = r["conteggio"]
         riga = righe_out[c["idx"]][0]
-        m = re.fullmatch(r"\s*!\s*(\d+)\s*", riga)
+        m = re.fullmatch(r"\s*!?\s*(\d+)\s*", riga)
         ok_c = bool(m) and int(m.group(1)) == c["n_in"] + 1 and c["k"] + int(m.group(1)) == len(nomi_out)
         add("V19", "Riga conteggio colonne aggiornata: chiave + non chiave = colonne output", ok_c,
-            "!%d -> %s  (chiave %d + %s = %d colonne)" % (c["n_in"], riga.strip(), c["k"],
+            "%d -> %s  (chiave %d + %s = %d colonne)" % (c["n_in"], riga.strip(), c["k"],
                                                          m.group(1) if m else "?", len(nomi_out)))
     atteso_bytes = r["bytes_in"] + (len(r["conteggio"]["riga_out"]) - len(mp.righe[r["conteggio"]["idx"]][0])
                                      if r.get("conteggio") else 0) + sum(
