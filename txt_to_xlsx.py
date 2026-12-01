@@ -74,6 +74,7 @@ ENCODING_BYTE = "latin-1"  # trasparente: ogni byte -> un carattere -> stesso by
 # =============================================================================
 BOM_UTF8 = "\xef\xbb\xbf"  # BOM UTF-8 visto in latin-1
 RE_EOL = re.compile(r"\r\n|\n|\r")
+RE_MARCATORE = re.compile(r"!\s*\d*")
 
 
 def leggi_testo(path):
@@ -162,6 +163,8 @@ class FileProphet:
         self.avvisi = []      # non bloccanti
         self.idx_header = None
         self.header_attaccato = False  # True se "!NOME1,NOME2" invece di "!,NOME1"
+        self.marcatore = "!"
+        self.righe_esclamativo = []    # altre righe che iniziano con "!" (es. "!71")
         self.nomi = []
         self.sep = ","
         self.idx_vt = None
@@ -193,7 +196,8 @@ class FileProphet:
                                   [c[0] + 1 for c in candidati]))
             return
         self.idx_header, self.sep, toks, self.nomi = candidati[0]
-        self.header_attaccato = toks[0].strip() != "!"
+        self.marcatore = toks[0].strip()
+        self.header_attaccato = not RE_MARCATORE.fullmatch(self.marcatore)
         dup = [n for n in set(self.nomi) if self.nomi.count(n) > 1 and n != ""]
         if dup:
             self.errori.append("Colonne duplicate nell'intestazione: %s" % dup)
@@ -205,6 +209,9 @@ class FileProphet:
                 continue
             toks, sbil = dividi_campi(c, self.sep)
             primo = toks[0].strip().upper()
+            if primo.startswith("!"):
+                self.righe_esclamativo.append(i)
+                continue
             if primo == "*":
                 if i < self.idx_header:
                     self.errori.append("Riga dati '*' prima dell'intestazione (riga %d)" % (i + 1))
@@ -226,7 +233,9 @@ class FileProphet:
 
     @staticmethod
     def _nomi_da_header(toks):
-        if toks[0].strip() == "!":
+        # Il primo token è il marcatore: "!" oppure "!<numero>" (es. "!4" nelle
+        # tabelle Prophet = n. colonne chiave). Non è un nome di colonna.
+        if RE_MARCATORE.fullmatch(toks[0].strip()):
             return [pulisci(t) for t in toks[1:]]
         return [pulisci(toks[0].strip()[1:])] + [pulisci(t) for t in toks[1:]]
 
@@ -323,6 +332,13 @@ def elabora_modelpoint(path, info_tariff):
         "per_prodotto": OrderedDict(), "mp": mp, "inserimenti": {},
     }
     if mp.errori:
+        return r
+    if mp.marcatore not in ("!",) or mp.righe_esclamativo:
+        altre = ["riga %d: %s" % (i + 1, mp.righe[i][0][:20]) for i in mp.righe_esclamativo]
+        r["errori"].append(
+            "Intestazione con marcatore '%s'%s: questi numeri possono dipendere dal numero di "
+            "colonne e aggiungendo DISTR_CHAN potrebbero non essere più validi. File non scritto."
+            % (mp.marcatore, (" e altre righe '!' (" + "; ".join(altre) + ")") if altre else ""))
         return r
     if COL_DISTR in mp.nomi:
         r["errori"].append("Il model point contiene già la colonna %s" % COL_DISTR)
